@@ -1,6 +1,7 @@
 # status
 
 state: next
+goal: G1
 remote: github-public
 updated: 2026-10-08
 stale-after-days: 30
