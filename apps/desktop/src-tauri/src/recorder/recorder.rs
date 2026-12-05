@@ -554,7 +554,7 @@ impl Recorder {
                     audio_blob_id: &worker_blob_id,
                     owner_label: &meter_label,
                     dropped_chunks: &dropped_chunks,
-                    app_handle,
+                    app_handle: Some(app_handle),
                 },
             );
             if let CaptureOutcome::Unclaimed(capture) = outcome {
@@ -805,7 +805,10 @@ struct CaptureContext<'a> {
     audio_blob_id: &'a str,
     owner_label: &'a str,
     dropped_chunks: &'a AtomicU32,
-    app_handle: AppHandle,
+    /// `None` only in tests, which have no `Wry` app to hand over: the meter and
+    /// the storage-failure report are the two things it is for, and neither
+    /// belongs to the stop path they exercise.
+    app_handle: Option<AppHandle>,
 }
 
 /// What the capture phase left behind.
@@ -910,19 +913,20 @@ fn run_capture<S>(
                     // Closed without draining: the writes that would consume the
                     // queue are the writes that are failing.
                     drop(stream);
-                    let app = app_handle.clone();
-                    let id = audio_blob_id.to_string();
-                    // On its own thread for the same reason the cpal error
-                    // callback uses one: this locks the recorder, and a `stop`
-                    // may be holding that lock while waiting on this very
-                    // worker.
-                    thread::spawn(move || {
-                        crate::recorder::commands::end_recording_capture(
-                            &app,
-                            &id,
-                            EndedReason::StorageFailed,
-                        );
-                    });
+                    if let Some(app) = app_handle.clone() {
+                        let id = audio_blob_id.to_string();
+                        // On its own thread for the same reason the cpal error
+                        // callback uses one: this locks the recorder, and a
+                        // `stop` may be holding that lock while waiting on this
+                        // very worker.
+                        thread::spawn(move || {
+                            crate::recorder::commands::end_recording_capture(
+                                &app,
+                                &id,
+                                EndedReason::StorageFailed,
+                            );
+                        });
+                    }
                     return CaptureOutcome::Unclaimed(capture);
                 }
 
@@ -932,7 +936,9 @@ fn run_capture<S>(
                     // window's recording, and every other window is entitled
                     // not to hear it. Not an error if the owner window is
                     // hidden or gone, and never fatal.
-                    let _ = app_handle.emit_to(owner_label, MIC_LEVEL_EVENT, rms);
+                    if let Some(app) = &app_handle {
+                        let _ = app.emit_to(owner_label, MIC_LEVEL_EVENT, rms);
+                    }
                     level_sumsq = 0.0;
                     level_count = 0;
                     last_level_emit = Instant::now();
@@ -1903,27 +1909,78 @@ mod tests {
         assert_eq!(recording.ended_reason, None);
     }
 
-    /// A worker that takes the stop request and exits without answering (a
-    /// panic unwinding, say) still holds the microphone until its stack is gone.
-    /// `stop` must join it on that path too, or the slot reads free while the
-    /// device is not.
-    #[test]
-    fn stop_joins_a_worker_that_drops_the_reply_without_answering() {
-        use std::sync::atomic::AtomicBool;
+    /// A capture stream whose teardown panics, as a wedged audio backend's can.
+    /// Dropped inside the real `close_capture_and_drain`, which is the only place
+    /// a stop reaches third-party code between taking the reply and sending it.
+    struct PanickingStream;
 
-        let released = Arc::new(AtomicBool::new(false));
+    impl Drop for PanickingStream {
+        fn drop(&mut self) {
+            panic!("capture backend teardown failed");
+        }
+    }
+
+    /// Something the worker thread owns outside `run_capture` and frees slowly,
+    /// the way `start`'s closure owns the cpal `Device` it opened the stream
+    /// from. It is dropped after the stack above it has unwound, so it is gone
+    /// only once the thread is.
+    struct SlowRelease(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for SlowRelease {
+        fn drop(&mut self) {
+            thread::sleep(Duration::from_millis(300));
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The only way a real worker leaves a `Stop` unanswered is a panic between
+    /// taking the reply and sending it: `run_capture` and `await_resolution`
+    /// both answer on every other path. Unwinding drops the reply first, so
+    /// `stop` is woken while the worker's stack is still coming down, with its
+    /// staged writer and the device it owns not yet released. `stop` must join
+    /// the worker on that path too, or the slot reads free before the thread is
+    /// gone.
+    ///
+    /// This drives the real `Recorder::stop` against a worker built the way
+    /// `start` builds it, around the real `run_capture`; only the stream (which
+    /// panics on close) and the device handle are stand-ins. Release builds
+    /// abort on panic (`panic = "abort"`), so this path exists in unwinding
+    /// builds only.
+    #[test]
+    fn stop_joins_a_worker_that_panics_before_answering() {
+        use std::sync::atomic::{AtomicBool, AtomicU32};
+
+        let root = staging_root();
+        let audio_blob_id = "blob_aaaaaaaaaaaaaaaaaaaaa";
+        let capture = capture_holding(&root, audio_blob_id, &tone(TEST_RATE, 1));
+        // Held open so the sample channel never reads as disconnected, which
+        // would end the capture before the stop arrives.
+        let (_sample_tx, sample_rx) = mpsc::sync_channel::<Vec<i16>>(CAPTURE_QUEUE_CHUNKS);
         let (cmd_tx, cmd_rx) = mpsc::channel::<RecorderCmd>();
-        let worker_released = Arc::clone(&released);
+        let released = Arc::new(AtomicBool::new(false));
+        let device = SlowRelease(Arc::clone(&released));
         let worker = thread::spawn(move || {
-            if let Ok(RecorderCmd::Stop(reply)) = cmd_rx.recv() {
-                drop(reply);
-                thread::sleep(Duration::from_millis(300));
-                worker_released.store(true, Ordering::SeqCst);
+            let _device = device;
+            let dropped_chunks = AtomicU32::new(0);
+            let outcome = run_capture(
+                sample_rx,
+                &cmd_rx,
+                capture,
+                PanickingStream,
+                CaptureContext {
+                    audio_blob_id,
+                    owner_label: "dictation",
+                    dropped_chunks: &dropped_chunks,
+                    app_handle: None,
+                },
+            );
+            if let CaptureOutcome::Unclaimed(capture) = outcome {
+                await_resolution(capture, &cmd_rx);
             }
         });
         let mut recorder = Recorder::new();
         recorder.active = Some(HeldRecording {
-            audio_blob_id: "blob_aaaaaaaaaaaaaaaaaaaaa".to_string(),
+            audio_blob_id: audio_blob_id.to_string(),
             owner_label: "dictation".to_string(),
             device: DeviceAcquisition::Success {
                 device_id: "Test Microphone".to_string(),
@@ -1934,9 +1991,14 @@ mod tests {
         });
 
         let error = recorder
-            .stop("blob_aaaaaaaaaaaaaaaaaaaaa", "dictation")
-            .expect_err("a worker that never answered cannot have finalized");
+            .stop(audio_blob_id, "dictation")
+            .expect_err("a worker that panicked cannot have finalized");
+
         assert_eq!(error_name(&error), "Failed");
+        assert!(
+            error.to_string().contains("dropped the stop reply"),
+            "unexpected error: {error}"
+        );
         assert!(
             released.load(Ordering::SeqCst),
             "stop returned before the worker was joined"
