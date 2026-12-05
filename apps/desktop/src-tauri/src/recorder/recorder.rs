@@ -647,11 +647,13 @@ impl Recorder {
 
         let (reply_tx, reply_rx) = mpsc::channel();
         let finalized = match active.cmd_tx.send(RecorderCmd::Stop(reply_tx)) {
-            Ok(()) => reply_rx.recv().map_err(|e| {
-                RecorderError::failed(format!(
+            // No early return on a dropped reply: every path reaches the join
+            // below, including a worker that died without answering.
+            Ok(()) => reply_rx.recv().unwrap_or_else(|e| {
+                Err(RecorderError::failed(format!(
                     "Worker dropped the stop reply for {audio_blob_id}: {e}"
-                ))
-            })?,
+                )))
+            }),
             Err(e) => Err(RecorderError::failed(format!(
                 "Failed to send stop command: {e}"
             ))),
@@ -1899,6 +1901,47 @@ mod tests {
         let recording = recorder.current("app-notes").expect("a live recording");
         assert_eq!(recording.device.device_id(), "Test Microphone");
         assert_eq!(recording.ended_reason, None);
+    }
+
+    /// A worker that takes the stop request and exits without answering (a
+    /// panic unwinding, say) still holds the microphone until its stack is gone.
+    /// `stop` must join it on that path too, or the slot reads free while the
+    /// device is not.
+    #[test]
+    fn stop_joins_a_worker_that_drops_the_reply_without_answering() {
+        use std::sync::atomic::AtomicBool;
+
+        let released = Arc::new(AtomicBool::new(false));
+        let (cmd_tx, cmd_rx) = mpsc::channel::<RecorderCmd>();
+        let worker_released = Arc::clone(&released);
+        let worker = thread::spawn(move || {
+            if let Ok(RecorderCmd::Stop(reply)) = cmd_rx.recv() {
+                drop(reply);
+                thread::sleep(Duration::from_millis(300));
+                worker_released.store(true, Ordering::SeqCst);
+            }
+        });
+        let mut recorder = Recorder::new();
+        recorder.active = Some(HeldRecording {
+            audio_blob_id: "blob_aaaaaaaaaaaaaaaaaaaaa".to_string(),
+            owner_label: "dictation".to_string(),
+            device: DeviceAcquisition::Success {
+                device_id: "Test Microphone".to_string(),
+            },
+            ended_reason: None,
+            cmd_tx,
+            worker,
+        });
+
+        let error = recorder
+            .stop("blob_aaaaaaaaaaaaaaaaaaaaa", "dictation")
+            .expect_err("a worker that never answered cannot have finalized");
+        assert_eq!(error_name(&error), "Failed");
+        assert!(
+            released.load(Ordering::SeqCst),
+            "stop returned before the worker was joined"
+        );
+        assert!(recorder.current("dictation").is_none(), "the slot is free");
     }
 
     #[test]
