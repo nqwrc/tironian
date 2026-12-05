@@ -3,7 +3,7 @@
 state: next
 goal: G1
 remote: github-public
-updated: 2026-10-08
+updated: 2026-12-05
 stale-after-days: 30
 
 ## kpi
