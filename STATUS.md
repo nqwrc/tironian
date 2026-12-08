@@ -1,9 +1,9 @@
 # status
 
-state: next
+state: archived
 goal: G1
 remote: github-public
-updated: 2026-12-05
+updated: 2026-12-08
 stale-after-days: 30
 
 ## kpi
