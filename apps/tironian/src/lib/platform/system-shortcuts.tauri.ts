@@ -156,8 +156,9 @@ export const createSystemShortcuts: CreateSystemShortcuts | null = (app) =>
 				if (modifiers) holds.push({ commandId, modifiers });
 				else chords.push({ commandId, accelerator });
 			}
-			// A plugin registration the OS rejects (a chord another app holds) fails
-			// the whole replace-all; surface it instead of partially binding.
+			// The host applies the set gesture by gesture: a chord the OS refuses
+			// (another app holds it) unbinds only its own command, and the error
+			// names it, so surface that while every other gesture stays live.
 			const { error } = await tryAsync({
 				try: async () => {
 					await tauriOnly.keyboard.registerChords(

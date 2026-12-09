@@ -36,6 +36,8 @@ pub struct GlobalShortcutTriggered {
     pub state: GlobalShortcutState,
 }
 
+/// The chords live now. Its lock also keeps two replacements from interleaving
+/// their unregister and register calls.
 #[derive(Default)]
 pub struct GlobalShortcutRegistry(Mutex<Vec<GlobalShortcutRegistration>>);
 
@@ -82,9 +84,16 @@ fn tray_icon(recording: bool) -> tauri::Result<Image<'static>> {
     Image::from_bytes(bytes)
 }
 
-/// Replace every global shortcut at once: the plugin chords, and the
-/// modifier-only holds only the Windows hook can see (ADR-0246). Either set
-/// failing leaves the previous chords registered.
+/// Replace every global shortcut: the plugin chords, and the modifier-only
+/// holds only the Windows hook can see (ADR-0246).
+///
+/// A malformed set is refused whole and changes nothing. A well-formed set is
+/// applied gesture by gesture: the OS refuses a chord another application
+/// already holds, and that refusal unbinds only its own command. Every other
+/// chord and every hold still goes live, and the error names each gesture that
+/// did not. Refusing the whole set instead left the device with no shortcut
+/// at all, push to talk included, whenever any default collided with another
+/// app.
 #[tauri::command]
 #[specta::specta]
 pub fn replace_global_shortcuts(
@@ -94,29 +103,28 @@ pub fn replace_global_shortcuts(
     holds: Vec<ModifierHoldRegistration>,
 ) -> Result<(), String> {
     let hold_targets = validate_registrations(&registrations, &holds)?;
-    let mut current = registry
+    let mut live = registry
         .0
         .lock()
         .map_err(|_| "global shortcut registry lock poisoned".to_string())?;
-    let previous = current.clone();
 
     app.global_shortcut()
         .unregister_all()
         .map_err(|error| error.to_string())?;
-    let replaced = register_all(&app, &registrations)
-        .and_then(|()| modifier_hold::replace(&app, hold_targets));
-    if let Err(error) = replaced {
-        let _ = app.global_shortcut().unregister_all();
-        if let Err(rollback_error) = register_all(&app, &previous) {
-            log::error!(
-                "restore Tironian global shortcuts after failed replacement: {rollback_error}"
-            );
-        }
-        return Err(error);
+    let (registered, mut refused) =
+        register_each(&registrations, |registration| register(&app, registration));
+    *live = registered;
+    if let Err(error) = modifier_hold::replace(&app, hold_targets) {
+        refused.push(error);
     }
 
-    *current = registrations;
-    Ok(())
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        let message = refused.join("; ");
+        log::warn!("global shortcuts not registered: {message}");
+        Err(message)
+    }
 }
 
 /// Deliver a trigger edge to the dictation window, from a plugin chord or a
@@ -179,23 +187,37 @@ fn validate_registrations(
     Ok(targets)
 }
 
-fn register_all(
-    app: &AppHandle<Wry>,
+/// Try every registration, and split them into the ones that went live and a
+/// message for each one that did not. One refusal never stops the rest.
+fn register_each(
     registrations: &[GlobalShortcutRegistration],
-) -> Result<(), String> {
+    mut register: impl FnMut(&GlobalShortcutRegistration) -> Result<(), String>,
+) -> (Vec<GlobalShortcutRegistration>, Vec<String>) {
+    let mut registered = Vec::with_capacity(registrations.len());
+    let mut refused = Vec::new();
     for registration in registrations {
-        let command_id = registration.command_id.clone();
-        app.global_shortcut()
-            .on_shortcut(registration.accelerator.as_str(), move |app, _, event| {
-                let state = match event.state() {
-                    NativeShortcutState::Pressed => GlobalShortcutState::Pressed,
-                    NativeShortcutState::Released => GlobalShortcutState::Released,
-                };
-                emit_shortcut_trigger(app, command_id.clone(), state);
-            })
-            .map_err(|error| error.to_string())?;
+        match register(registration) {
+            Ok(()) => registered.push(registration.clone()),
+            Err(error) => refused.push(format!(
+                "{} ({}): {error}",
+                registration.accelerator, registration.command_id
+            )),
+        }
     }
-    Ok(())
+    (registered, refused)
+}
+
+fn register(app: &AppHandle<Wry>, registration: &GlobalShortcutRegistration) -> Result<(), String> {
+    let command_id = registration.command_id.clone();
+    app.global_shortcut()
+        .on_shortcut(registration.accelerator.as_str(), move |app, _, event| {
+            let state = match event.state() {
+                NativeShortcutState::Pressed => GlobalShortcutState::Pressed,
+                NativeShortcutState::Released => GlobalShortcutState::Released,
+            };
+            emit_shortcut_trigger(app, command_id.clone(), state);
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -264,5 +286,31 @@ mod tests {
         )
         .is_err());
         assert!(validate_registrations(&[], &[hold("pushToTalk"), hold("toggle")]).is_err());
+    }
+
+    #[test]
+    fn a_chord_another_app_holds_unbinds_only_its_own_command() {
+        // Seen on a Windows workstation, 2026-12-09: another application held
+        // Ctrl+Shift+Space, and that one refusal used to cost every shortcut.
+        let (registered, refused) = register_each(
+            &[
+                registration("toggleManualRecording", "Control+Shift+Space"),
+                registration("cancelRecording", "Control+Shift+Period"),
+                registration("pasteLastDictation", "Alt+Shift+KeyZ"),
+            ],
+            |registration| {
+                if registration.accelerator == "Control+Shift+Space" {
+                    Err("HotKey already registered".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let live: Vec<_> = registered.iter().map(|r| r.command_id.as_str()).collect();
+        assert_eq!(live, ["cancelRecording", "pasteLastDictation"]);
+        assert_eq!(
+            refused,
+            ["Control+Shift+Space (toggleManualRecording): HotKey already registered"]
+        );
     }
 }

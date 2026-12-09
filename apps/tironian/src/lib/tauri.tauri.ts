@@ -304,7 +304,8 @@ let onShortcutTriggered:
 const keyboard = {
 	/**
 	 * Replace the Rust-owned chord set and subscribe once to its typed trigger
-	 * event. Rust owns plugin registration and rollback; this adapter dispatches
+	 * event. Rust owns plugin registration, gesture by gesture, so a chord the
+	 * OS refuses unbinds only its own command; this adapter dispatches
 	 * Pressed/Released into the command layer (the convergence point the browser
 	 * backend also feeds). Chords go to the plugin; holds go to the Windows
 	 * keyboard hook in the same call, and trigger through the same event
