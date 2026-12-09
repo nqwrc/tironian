@@ -250,6 +250,13 @@ const settingsKv = {
 	 */
 	interfaceLocale: field.select(['en', 'it']),
 	transcriptionLanguage: field.string(),
+	/**
+	 * The languages auto-detection may choose among, as language codes; null or
+	 * empty means any language. Only read while `transcriptionLanguage` is
+	 * `auto` (ADR-0273). Plain strings for the same reason as
+	 * `transcriptionLanguage`: the app narrows them against the language const.
+	 */
+	transcriptionAutoLanguages: field.nullable(field.tags()),
 	transcriptionPrompt: field.string(),
 
 	completionProvider: field.select([

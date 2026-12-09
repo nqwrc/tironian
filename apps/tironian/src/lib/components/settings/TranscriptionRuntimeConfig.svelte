@@ -16,6 +16,7 @@
 		SUPPORTED_LANGUAGES_OPTIONS,
 		type SupportedLanguage,
 	} from '$lib/constants/languages';
+	import { restrictedLanguages } from '$lib/operations/auto-language';
 	import { describeTranscriptionDestinationFromConfig } from '$lib/operations/transcription-target';
 	import {
 		ACCESS_GROUPS,
@@ -100,6 +101,20 @@
 			(i) => i.value === app.settings.get('transcriptionLanguage'),
 		)?.label,
 	);
+
+	const autoLanguagesLabel = $derived.by(() => {
+		const chosen = restrictedLanguages(
+			app.settings.get('transcriptionAutoLanguages'),
+		);
+		if (chosen.length === 0) return m.transcription_runtime_config_any_language();
+		return chosen
+			.map(
+				(code) =>
+					SUPPORTED_LANGUAGES_OPTIONS.find((i) => i.value === code)?.label ??
+					code,
+			)
+			.join(', ');
+	});
 
 	// The picker's groups, in the presentation SSOT's order. On-device transcribes
 	// through Rust, so it is offered only on desktop (matching the readiness check).
@@ -457,6 +472,31 @@
 			</Field.Description>
 		{/if}
 	</Field.Field>
+
+	{#if app.settings.get('transcriptionLanguage') === 'auto' && currentServiceCapabilities.supportsLanguage}
+		<Field.Field>
+			<Field.Label for="auto-languages">{m.transcription_runtime_config_detect_only_among()}</Field.Label>
+			<Select.Root
+				type="multiple"
+				bind:value={
+					() => restrictedLanguages(app.settings.get('transcriptionAutoLanguages')),
+					(v) => app.settings.set('transcriptionAutoLanguages', v.length > 0 ? v : null)
+				}
+			>
+				<Select.Trigger id="auto-languages" class="w-full">
+					{autoLanguagesLabel}
+				</Select.Trigger>
+				<Select.Content>
+					{#each SUPPORTED_LANGUAGES_OPTIONS.filter((i) => i.value !== 'auto') as item}
+						<Select.Item value={item.value} label={item.label} />
+					{/each}
+				</Select.Content>
+			</Select.Root>
+			<Field.Description>
+				{m.transcription_runtime_config_detect_only_among_description()}
+			</Field.Description>
+		</Field.Field>
+	{/if}
 
 	<Field.Field>
 		<Field.Label for="transcription-prompt">{m.transcription_runtime_config_system_prompt()}</Field.Label>

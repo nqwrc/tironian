@@ -78,6 +78,30 @@ export function isSupportedLanguage(value: string): value is SupportedLanguage {
 	return (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
 }
 
+/**
+ * The supported code a recognizer's language report names, or null.
+ *
+ * Whisper servers report the detected language as an English name in any
+ * case (`italian`, `Italian`); others send the ISO-639-1 code. Both resolve
+ * here. A report this release does not know (a language outside the list, or
+ * a spelling no label matches) is null, which a caller must read as "some
+ * language other than the ones I can name", not as "no report".
+ */
+export function languageFromReport(
+	report: string,
+): Exclude<SupportedLanguage, 'auto'> | null {
+	const wanted = report.trim().toLowerCase();
+	for (const code of SUPPORTED_LANGUAGES) {
+		if (code === 'auto') continue;
+		if (
+			code === wanted ||
+			SUPPORTED_LANGUAGES_TO_LABEL[code].toLowerCase() === wanted
+		)
+			return code;
+	}
+	return null;
+}
+
 const SUPPORTED_LANGUAGES_TO_LABEL = {
 	auto: 'Auto',
 	af: 'Afrikaans',

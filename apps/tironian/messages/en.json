@@ -517,5 +517,8 @@
 	"dictation_learned": "Learned from your corrections",
 	"dictation_accept_term": "Accept {term}",
 	"dictation_forget_term": "Forget {term}",
-	"dictation_learned_cap": "Learning is paused at {limit} learned and suggested terms. Forget some to resume."
+	"dictation_learned_cap": "Learning is paused at {limit} learned and suggested terms. Forget some to resume.",
+	"transcription_runtime_config_detect_only_among": "Detect only among",
+	"transcription_runtime_config_any_language": "Any language",
+	"transcription_runtime_config_detect_only_among_description": "Auto picks only from these languages. When a clip is heard as another language, it is transcribed again in each of these and the most confident result is kept. Works with Whisper models on OpenAI, Groq and Speaches."
 }

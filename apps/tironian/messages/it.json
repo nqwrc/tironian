@@ -35,5 +35,8 @@
 	"onboarding_try_press_after": "e parla, poi premilo di nuovo.",
 	"onboarding_try_no_shortcut": "Imposta una scorciatoia nelle Impostazioni per dettare da qualsiasi app.",
 	"onboarding_try_placeholder": "Le tue parole appaiono qui.",
-	"onboarding_finish": "Fine, apri {productName}"
+	"onboarding_finish": "Fine, apri {productName}",
+	"transcription_runtime_config_detect_only_among": "Rileva solo tra",
+	"transcription_runtime_config_any_language": "Qualsiasi lingua",
+	"transcription_runtime_config_detect_only_among_description": "Auto sceglie solo tra queste lingue. Se una registrazione viene riconosciuta in un'altra lingua, la trascrive di nuovo in ciascuna di queste e tiene il risultato più sicuro. Funziona con i modelli Whisper su OpenAI, Groq e Speaches."
 }

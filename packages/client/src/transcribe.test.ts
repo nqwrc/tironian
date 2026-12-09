@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { resolveConnection } from './connection.js';
-import { transcribe } from './transcribe.js';
+import { transcribe, transcribeWithLanguage } from './transcribe.js';
 
 describe('transcribe over the OpenAI wire', () => {
 	const originalFetch = globalThis.fetch;
@@ -135,4 +135,75 @@ describe('transcribe over the OpenAI wire', () => {
 			expect((form.get('file') as File).name).toBe(expected);
 		});
 	}
+});
+
+describe('transcribeWithLanguage over the OpenAI wire', () => {
+	const originalFetch = globalThis.fetch;
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	function answer(body: unknown) {
+		const seen: FormData[] = [];
+		globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+			seen.push(init?.body as FormData);
+			return new Response(JSON.stringify(body), { status: 200 });
+		}) as unknown as typeof fetch;
+		return seen;
+	}
+
+	const audio = () => new Blob([new Uint8Array([1])], { type: 'audio/wav' });
+	const connection = () =>
+		resolveConnection({ baseUrl: 'http://localhost:8000/v1' });
+
+	test('asks for verbose_json and returns the language and a duration-weighted score', async () => {
+		// The shape Groq returned for a real clip on 2026-12-09, trimmed.
+		const seen = answer({
+			task: 'transcribe',
+			language: 'Italian',
+			duration: 6,
+			text: ' Ci vediamo domani. ',
+			segments: [
+				{ start: 0, end: 4, avg_logprob: -0.2 },
+				{ start: 4, end: 6, avg_logprob: -0.5 },
+			],
+		});
+
+		const { data, error } = await transcribeWithLanguage(
+			audio(),
+			connection(),
+			{
+				model: 'whisper-large-v3-turbo',
+				language: 'it',
+			},
+		);
+
+		expect(error).toBeNull();
+		expect(data?.text).toBe('Ci vediamo domani.');
+		expect(data?.language).toBe('Italian');
+		expect(data?.score).toBeCloseTo(-0.3, 6);
+		expect(seen[0]?.get('response_format')).toBe('verbose_json');
+		expect(seen[0]?.get('language')).toBe('it');
+	});
+
+	test('reports null language and score when the body carries neither', async () => {
+		answer({ text: 'hello', segments: [{ avg_logprob: 'n/a' }] });
+
+		const { data, error } = await transcribeWithLanguage(
+			audio(),
+			connection(),
+			{
+				model: 'whisper-1',
+			},
+		);
+
+		expect(error).toBeNull();
+		expect(data).toEqual({ text: 'hello', language: null, score: null });
+	});
+
+	test('plain transcribe still sends no response_format', async () => {
+		const seen = answer({ text: 'x' });
+		await transcribe(audio(), connection(), { model: 'whisper-1' });
+		expect(seen[0]?.get('response_format')).toBeNull();
+	});
 });

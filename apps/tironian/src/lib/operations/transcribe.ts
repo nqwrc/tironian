@@ -3,6 +3,7 @@ import {
 	type ResolvedConnection,
 	resolveConnection,
 	transcribe,
+	transcribeWithLanguage,
 } from '@tironian/client';
 import { containsSpeech } from '@tironian/recorder';
 import { type AnyTaggedError, defineErrors } from 'wellcrafted/error';
@@ -17,6 +18,10 @@ import {
 	type SupportedLanguage,
 } from '$lib/constants/languages';
 import { logAnalyticsEvent } from '$lib/operations/analytics';
+import {
+	restrictedLanguages,
+	transcribeAmong,
+} from '$lib/operations/auto-language';
 import {
 	type CursorContext,
 	quotesCursorContext,
@@ -560,6 +565,15 @@ async function transcribeOnDevice(
 	return Ok(outcome.text);
 }
 
+/**
+ * Whether a wire model answers `verbose_json` with the language it heard.
+ * Whisper models do (OpenAI `whisper-1`, Groq `whisper-large-v3*`, a Speaches
+ * Whisper id); the gpt-4o transcribe models refuse that format.
+ */
+function reportsLanguage(model: string): boolean {
+	return /whisper/i.test(model);
+}
+
 async function transcribeViaUpload(
 	app: TironianApp,
 	audioBlobId: BlobId,
@@ -599,11 +613,35 @@ async function transcribeViaUpload(
 				model,
 				cursorContext,
 			);
-			return await transcribe(audio, entry.resolve(), {
-				model,
-				language: spokenLanguage === 'auto' ? undefined : spokenLanguage,
-				prompt: prompt || undefined,
+			const transport = entry.resolve();
+			// Auto restricted to a set of languages (ADR-0273) needs to know which
+			// language was heard, which only Whisper models report.
+			const restriction =
+				spokenLanguage === 'auto' && reportsLanguage(model)
+					? restrictedLanguages(app.settings.get('transcriptionAutoLanguages'))
+					: [];
+			if (restriction.length === 0) {
+				return await transcribe(audio, transport, {
+					model,
+					language: spokenLanguage === 'auto' ? undefined : spokenLanguage,
+					prompt: prompt || undefined,
+				});
+			}
+			const { data, error } = await transcribeAmong(restriction, (language) =>
+				transcribeWithLanguage(audio, transport, {
+					model,
+					language,
+					prompt: prompt || undefined,
+				}),
+			);
+			if (error) return Err(error);
+			log.info('Auto-detect restricted to a language set', {
+				allowed: restriction,
+				heard: data.heard,
+				chosen: data.chosen,
+				unenforced: data.unenforced,
 			});
+			return Ok(data.text);
 		}
 		case 'bespoke':
 			return entry.transcribe(audio, {
