@@ -35,7 +35,13 @@ function neverAnswers(
 let completeImpl: (connection: unknown, args: never) => unknown = async () =>
 	Ok('completed');
 
+// `mock.module` is process-global: a fake registered here is what every later
+// test file gets when it imports the same module, so each fake carries every
+// export an importer needs. The two resolvable modules start from the real
+// module and replace only what this file controls.
+const realClient = await import('@tironian/client');
 mock.module('@tironian/client', () => ({
+	...realClient,
 	complete: (connection: unknown, args: never) =>
 		completeImpl(connection, args),
 	resolveConnection: () => ({}),
@@ -46,12 +52,11 @@ mock.module('@tironian/client', () => ({
 		}),
 	},
 }));
-mock.module('#platform/http', () => ({ customFetch: mock() }));
-// Two test files fake this module and `mock.module` is process-global, with
-// the first registration winning, so this fake carries what every importer
-// needs rather than only what this file reads. `run-polish.ts` imports
-// `describePolishDestination` at module scope; omitting it here fails that
-// file's import with a SyntaxError that names neither test.
+const realHttp = await import('#platform/http');
+mock.module('#platform/http', () => ({ ...realHttp, customFetch: mock() }));
+// `$lib` cannot be resolved here, so this fake is written out in full.
+// `run-polish.ts` imports `describePolishDestination` at module scope; omitting
+// it fails that file's import with a SyntaxError that names neither test.
 mock.module('$lib/operations/completion-target', () => ({
 	resolveCompletionStateFromConfig: () => ({
 		target: { baseUrl: 'https://example.invalid', apiKey: 'k' },

@@ -93,7 +93,11 @@ mock.module('$lib/operations/run-polish', () => ({
 mock.module('$lib/operations/sound', () => ({ playSoundIfEnabled }));
 mock.module('$lib/operations/transcribe', () => ({ transcribeAndPersist }));
 const saveRecordingHistory = mock(async () => Ok(undefined));
+// `mock.module` is process-global, so this fake keeps the module's other
+// exports for later test files that import them.
+const realHistory = await import('./transcription-history.js');
 mock.module('$lib/operations/transcription-history', () => ({
+	...realHistory,
 	saveRecordingHistory,
 }));
 mock.module('$lib/report', () => ({

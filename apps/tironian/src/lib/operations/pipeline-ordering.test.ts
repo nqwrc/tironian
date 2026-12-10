@@ -15,7 +15,7 @@
  */
 import { afterEach, expect, mock, test } from 'bun:test';
 import { generateBlobId } from '@tironian/blobs';
-import { Err, Ok } from 'wellcrafted/result';
+import { Ok } from 'wellcrafted/result';
 import type { RecordingId } from '$lib/workspace';
 import { correctionLearningModule } from './correction-learning.fake';
 import { expandSnippets } from './expand-snippets';
@@ -92,7 +92,11 @@ mock.module('$lib/operations/transcribe', () => ({
 		});
 	},
 }));
+// `mock.module` is process-global, so this fake keeps the module's other
+// exports for later test files that import them.
+const realHistory = await import('./transcription-history.js');
 mock.module('$lib/operations/transcription-history', () => ({
+	...realHistory,
 	saveRecordingHistory: mock(async () => Ok(undefined)),
 }));
 mock.module('$lib/report', () => ({

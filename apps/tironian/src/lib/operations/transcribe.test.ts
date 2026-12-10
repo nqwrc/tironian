@@ -40,7 +40,12 @@ let recognized = '';
 const settings: Record<string, unknown> = {};
 
 const wireTranscribe = mock(async (..._args: unknown[]) => Ok(recognized));
+// `mock.module` is process-global, so a fake of a resolvable module that drops
+// an export breaks every later test file importing it. These two start from
+// the real module and replace only what this file controls.
+const realClient = await import('@tironian/client');
 mock.module('@tironian/client', () => ({
+	...realClient,
 	resolveConnection: () => ({}),
 	transcribe: wireTranscribe,
 	transcribeWithLanguage: mock(),
@@ -48,7 +53,8 @@ mock.module('@tironian/client', () => ({
 mock.module('@tironian/recorder', () => ({
 	containsSpeech: async () => true,
 }));
-mock.module('#platform/http', () => ({ customFetch: fetch }));
+const realHttp = await import('#platform/http');
+mock.module('#platform/http', () => ({ ...realHttp, customFetch: fetch }));
 const transcribeRecording = mock(async (..._args: unknown[]) =>
 	Ok({
 		outcome: 'transcribed',
