@@ -36,12 +36,15 @@
 		isTranscriptionServiceAvailable,
 		isTranscriptionServiceConfigured,
 	} from '$lib/settings/transcription-validation';
+	import { localModels } from '$lib/state/local-models.svelte';
 	import { localRoute } from '$lib/state/local-route.svelte';
+	import { routeModel, shownRouteNotice } from '$lib/settings/route-in-use';
 	import { createCopyFn } from '$lib/utils/createCopyFn';
 	import AdvancedDisclosure from './AdvancedDisclosure.svelte';
 	import LocalModelAdministration from './LocalModelAdministration.svelte';
 	import ProviderConfigFields from './ProviderConfigFields.svelte';
 	import { getTironianApp } from '$lib/app/context';
+	import { onMount } from 'svelte';
 
 	const app = getTironianApp();
 
@@ -68,6 +71,25 @@
 	);
 	const selectedConfigured = $derived(
 		selected ? isTranscriptionServiceConfigured(selected) : false,
+	);
+
+	// A shown provider that is not the route in use says which route is, with
+	// its model: on Local a model can be made active while dictation goes to a
+	// cloud provider, and the model list alone reads as if it will run. The
+	// host's active model is read here too, so a Local route in use is named
+	// with its model while another provider is shown.
+	onMount(() => void localModels.refresh());
+	const notice = $derived(
+		shownRouteNotice({
+			shown: shownService,
+			active: activeService,
+			activeModel: routeModel(activeService, {
+				setting: (key) => app.settings.get(key),
+				deviceConfig: (key) => deviceConfig.get(key),
+				localModelName: localModels.active?.name ?? null,
+			}),
+			shownConfigured: selectedConfigured,
+		}),
 	);
 
 	function useShown() {
@@ -213,16 +235,16 @@
 		</Select.Root>
 	</Field.Field>
 
-	{#if selected && shownService !== activeService}
+	{#if selected && notice}
 		<div
-			class="bg-muted/50 flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm"
+			role="status"
+			class="flex items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
 		>
-			<span class="text-muted-foreground">
-				{selectedConfigured
-					? m.transcription_runtime_config_not_in_use()
-					: m.transcription_runtime_config_finish_setup_to_use()}
+			<span class="text-amber-700 dark:text-amber-300">
+				<TriangleAlertIcon class="mr-1 inline size-3.5 align-[-2px]" />
+				{notice.message}
 			</span>
-			<Button size="sm" disabled={!selectedConfigured} onclick={useShown}>
+			<Button size="sm" class="shrink-0" disabled={!notice.canSwitch} onclick={useShown}>
 				{m.transcription_runtime_config_use_provider({ provider: selected.label })}
 			</Button>
 		</div>
@@ -254,7 +276,7 @@
 			<Badge variant="secondary" class="text-xs">{m.transcription_runtime_config_ready()}</Badge>
 		</div>
 	{/if}
-	<LocalModelAdministration />
+	<LocalModelAdministration inUse={activeService === 'local'} />
 {/snippet}
 
 {#snippet keyProviderFields(entry: Extract<TranscriptionProviderEntry, { access: 'key' }>)}
