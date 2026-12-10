@@ -401,9 +401,16 @@ export const commands = {
 	readContextAtCapture: () =>
 		__TAURI_INVOKE<CursorContextOutcome>('read_context_at_capture'),
 	/**
-	 *  Replace every global shortcut at once: the plugin chords, and the
-	 *  modifier-only holds only the Windows hook can see (ADR-0246). Either set
-	 *  failing leaves the previous chords registered.
+	 *  Replace every global shortcut: the plugin chords, and the modifier-only
+	 *  holds only the Windows hook can see (ADR-0246).
+	 *
+	 *  A malformed set is refused whole and changes nothing. A well-formed set is
+	 *  applied gesture by gesture: the OS refuses a chord another application
+	 *  already holds, and that refusal unbinds only its own command. Every other
+	 *  chord and every hold still goes live, and the error names each gesture that
+	 *  did not. Refusing the whole set instead left the device with no shortcut
+	 *  at all, push to talk included, whenever any default collided with another
+	 *  app.
 	 */
 	replaceGlobalShortcuts: (
 		registrations: GlobalShortcutRegistration[],
