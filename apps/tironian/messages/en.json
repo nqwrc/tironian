@@ -136,6 +136,7 @@
 	"run_voice_command_undo_is_capped_at_2000_characters": "Undo is capped at 2000 characters, so nothing was removed. Select the text and delete it instead.",
 	"run_voice_command_undo_only_removes_text_from_the_app": "Undo only removes text from the app it was dictated into. Switch back to it, or select the text and delete it.",
 	"transcribe_audio_compression_skipped": "Audio compression skipped",
+	"transcribe_recognizer_output_was_noise": "The transcription came back as recognizer noise, not words, so it was not used. Retry it from Recordings, or try another transcription service.",
 	"transcribe_local_transcription_is_only_available_in": "Local transcription is only available in the desktop app. Choose a cloud or self-hosted provider on web.",
 	"transcription_history_the_transcription_may_not": "The transcription may not appear in recording history.",
 	"window_manager_tauri_failed_to_create_recording": "Failed to create recording overlay window",

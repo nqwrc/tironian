@@ -29,6 +29,7 @@ import {
 	quotesCursorContext,
 } from '$lib/operations/cursor-context-core';
 import { effectiveDictionary } from '$lib/operations/effective-dictionary';
+import { readRecognizerOutput } from '$lib/operations/recognizer-output';
 import { composeRecognizerPrompt } from '$lib/operations/recognizer-prompt';
 import {
 	type TranscriptionDeadline,
@@ -89,6 +90,25 @@ const TranscriptionOperationError = defineErrors({
 	RecognizerErrorQuotedField: () => ({
 		message:
 			'The transcription provider returned an error that quoted the text around your cursor, so it is not shown.',
+	}),
+	/** The recognizer answered with special tokens or a phrase loop instead of
+	 *  speech (`recognizer-output.ts`). Fixed copy: the text is never quoted. */
+	RecognizerOutputWasNoise: ({
+		service,
+		reason,
+		specialTokens,
+		words,
+	}: {
+		service: TranscriptionServiceId;
+		reason: 'special-tokens' | 'repetition';
+		specialTokens: number;
+		words: number;
+	}) => ({
+		message: m.transcribe_recognizer_output_was_noise(),
+		service,
+		reason,
+		specialTokens,
+		words,
 	}),
 });
 
@@ -392,12 +412,14 @@ export async function transcribeAudio(
 
 	// A recognizer error that quotes the text around the cursor is replaced
 	// before it reaches the analytics branch below, the failure notice or a log
-	// line (ADR-0272).
+	// line (ADR-0272). Recognizer text, from whichever route, passes
+	// `guardRecognizerText` here and nowhere else.
 	const transcriptionResult =
-		outcome.error !== null &&
-		quotesCursorContext(outcome.error.message, cursorContext)
-			? TranscriptionOperationError.RecognizerErrorQuotedField()
-			: outcome;
+		outcome.error !== null
+			? quotesCursorContext(outcome.error.message, cursorContext)
+				? TranscriptionOperationError.RecognizerErrorQuotedField()
+				: outcome
+			: guardRecognizerText(outcome.data, selectedService);
 
 	const duration = Date.now() - startTime;
 	if (transcriptionResult.error) {
@@ -416,6 +438,29 @@ export async function transcribeAudio(
 	}
 
 	return transcriptionResult;
+}
+
+/**
+ * The one boundary where a recognizer's text enters the app. Special tokens
+ * are stripped; a degenerate answer (a token flood or a phrase loop) becomes a
+ * failed transcription, so the row is marked failed and retryable from
+ * Recordings, and Polish never gets to turn fragments into a fluent sentence
+ * nobody said. Only counts are logged: the text is the person's speech.
+ */
+function guardRecognizerText(
+	raw: string,
+	service: TranscriptionServiceId,
+): Result<string, TranscriptionError> {
+	const output = readRecognizerOutput(raw);
+	if (output.kind === 'text') return Ok(output.text);
+	const refused = TranscriptionOperationError.RecognizerOutputWasNoise({
+		service,
+		reason: output.reason,
+		specialTokens: output.specialTokens,
+		words: output.words,
+	});
+	log.warn(refused.error);
+	return refused;
 }
 
 /**
