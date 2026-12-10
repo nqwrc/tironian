@@ -19,7 +19,13 @@
 	 *
 	 * Device-local: the choice names files and an accelerator on this machine,
 	 * so it never syncs to another device.
+	 *
+	 * `inUse` is whether Local is the transcription route. When it is not, the
+	 * chosen model is badged "Selected", not "Active": it runs only once the
+	 * route switches, and the parent says so above this list.
 	 */
+	let { inUse }: { inUse: boolean } = $props();
+	const activeLabel = $derived(inUse ? 'Active' : 'Selected');
 
 	const active = $derived(localModels.active);
 	const anyDownloaded = $derived(
@@ -120,7 +126,7 @@
 						<Item.Title>
 							{model.name}
 							{#if isActive}
-								<Badge>Active</Badge>
+								<Badge variant={inUse ? 'default' : 'outline'}>{activeLabel}</Badge>
 							{:else if model.downloaded}
 								<Badge variant="secondary">Downloaded</Badge>
 							{/if}
@@ -148,14 +154,14 @@
 							</Button>
 						{:else if state.type === 'ready'}
 							{#if isActive}
-								<Button size="sm" disabled>Active</Button>
+								<Button size="sm" disabled>{activeLabel}</Button>
 							{:else}
 								<Button
 									size="sm"
 									variant="outline"
 									onclick={() => localModels.activate(model)}
 								>
-									Make active
+									{inUse ? 'Make active' : 'Select'}
 								</Button>
 							{/if}
 							<Button
