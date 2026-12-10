@@ -3,6 +3,8 @@
  * Pulled from OpenAI Website: https://platform.openai.com/docs/guides/speech-to-text/supported-languages
  */
 
+import { Ok, trySync } from 'wellcrafted/result';
+
 export const SUPPORTED_LANGUAGES = [
 	'auto',
 	'af',
@@ -81,25 +83,45 @@ export function isSupportedLanguage(value: string): value is SupportedLanguage {
 /**
  * The supported code a recognizer's language report names, or null.
  *
- * Whisper servers report the detected language as an English name in any
- * case (`italian`, `Italian`); others send the ISO-639-1 code. Both resolve
- * here. A report this release does not know (a language outside the list, or
- * a spelling no label matches) is null, which a caller must read as "some
+ * Recognizers disagree on the spelling. Whisper servers send an English name in
+ * any case (`italian`, `Italian`), ElevenLabs an ISO 639-3 code (`ita`),
+ * Deepgram a BCP-47 tag (`en-US`), others the ISO 639-1 code. All of them
+ * resolve here: a name matches a label, and a code is canonicalized
+ * (`ita` to `it`, `en-US` to `en`) before its language subtag is compared. A
+ * report this release does not know (a language outside the list, or a
+ * spelling nothing matches) is null, which a caller must read as "some
  * language other than the ones I can name", not as "no report".
  */
 export function languageFromReport(
 	report: string,
 ): Exclude<SupportedLanguage, 'auto'> | null {
 	const wanted = report.trim().toLowerCase();
+	const wantedSubtag = languageSubtag(wanted);
 	for (const code of SUPPORTED_LANGUAGES) {
 		if (code === 'auto') continue;
 		if (
 			code === wanted ||
-			SUPPORTED_LANGUAGES_TO_LABEL[code].toLowerCase() === wanted
+			SUPPORTED_LANGUAGES_TO_LABEL[code].toLowerCase() === wanted ||
+			(wantedSubtag !== null && wantedSubtag === languageSubtag(code))
 		)
 			return code;
 	}
 	return null;
+}
+
+/**
+ * The canonical language subtag of a code or tag, or null when it is not a
+ * well-formed language tag (a name such as `italian` is one, and canonicalizes
+ * to itself, which then matches no supported code).
+ */
+function languageSubtag(tag: string): string | null {
+	const { data } = trySync({
+		try: () =>
+			Intl.getCanonicalLocales(tag.replaceAll('_', '-'))[0]?.split('-')[0] ??
+			null,
+		catch: () => Ok(null),
+	});
+	return data;
 }
 
 const SUPPORTED_LANGUAGES_TO_LABEL = {

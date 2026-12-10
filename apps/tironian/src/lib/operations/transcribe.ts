@@ -19,7 +19,9 @@ import {
 } from '$lib/constants/languages';
 import { logAnalyticsEvent } from '$lib/operations/analytics';
 import {
+	type LanguageRun,
 	restrictedLanguages,
+	type SpokenLanguage,
 	transcribeAmong,
 } from '$lib/operations/auto-language';
 import {
@@ -117,9 +119,17 @@ type UploadDispatch =
 	  }
 	| {
 			kind: 'bespoke';
+			/**
+			 * `among` is Auto restricted to a set of languages (ADR-0273), already
+			 * empty unless `spokenLanguage` is `auto`. Every bespoke route enforces it.
+			 */
 			transcribe: (
 				audio: Blob,
-				options: { prompt: string; spokenLanguage: SupportedLanguage },
+				options: {
+					prompt: string;
+					spokenLanguage: SupportedLanguage;
+					among: readonly SpokenLanguage[];
+				},
 			) => Promise<Result<string, TranscriptionError>>;
 	  };
 
@@ -187,35 +197,51 @@ const uploadDispatch = (app: TironianApp) =>
 				),
 			model: () => deviceConfig.get(PROVIDERS.speaches.modelIdConfigKey),
 		},
+		// ElevenLabs reports the language it heard and a word logprob to compare
+		// forced runs on; Mistral reports the language but no score, so its forced
+		// runs stop at the first success. Deepgram takes the set itself.
 		ElevenLabs: {
 			kind: 'bespoke',
-			transcribe: (audio, { prompt, spokenLanguage }) =>
-				ElevenLabsTranscriptionServiceLive.transcribe(audio, {
-					prompt,
-					spokenLanguage,
-					apiKey: secretApiKey(PROVIDERS.ElevenLabs.apiKeyConfigKey) ?? '',
-					modelName: app.settings.get(PROVIDERS.ElevenLabs.modelSettingKey),
-				}),
+			transcribe: (audio, { prompt, spokenLanguage, among }) => {
+				const run = (language: SupportedLanguage) =>
+					ElevenLabsTranscriptionServiceLive.transcribe(audio, {
+						prompt,
+						spokenLanguage: language,
+						apiKey: secretApiKey(PROVIDERS.ElevenLabs.apiKeyConfigKey) ?? '',
+						modelName: app.settings.get(PROVIDERS.ElevenLabs.modelSettingKey),
+					});
+				return transcribeRestricted(among, spokenLanguage, run);
+			},
 		},
 		Deepgram: {
 			kind: 'bespoke',
-			transcribe: (audio, { prompt, spokenLanguage }) =>
+			transcribe: (audio, { prompt, spokenLanguage, among }) =>
 				DeepgramTranscriptionServiceLive.transcribe(audio, {
 					prompt,
 					spokenLanguage,
+					detectAmong: among,
 					apiKey: secretApiKey(PROVIDERS.Deepgram.apiKeyConfigKey) ?? '',
 					modelName: app.settings.get(PROVIDERS.Deepgram.modelSettingKey),
 				}),
 		},
 		Mistral: {
 			kind: 'bespoke',
-			transcribe: (audio, { prompt, spokenLanguage }) =>
-				MistralTranscriptionServiceLive.transcribe(audio, {
-					prompt,
-					spokenLanguage,
-					apiKey: secretApiKey(PROVIDERS.Mistral.apiKeyConfigKey) ?? '',
-					modelName: app.settings.get(PROVIDERS.Mistral.modelSettingKey),
-				}),
+			transcribe: (audio, { prompt, spokenLanguage, among }) => {
+				const run = async (language: SupportedLanguage) => {
+					const { data, error } =
+						await MistralTranscriptionServiceLive.transcribe(audio, {
+							prompt,
+							spokenLanguage: language,
+							apiKey: secretApiKey(PROVIDERS.Mistral.apiKeyConfigKey) ?? '',
+							modelName: app.settings.get(PROVIDERS.Mistral.modelSettingKey),
+						});
+					if (error) return Err(error);
+					return Ok({ ...data, score: null });
+				};
+				return transcribeRestricted(among, spokenLanguage, run, {
+					scored: false,
+				});
+			},
 		},
 	}) satisfies Record<UploadProviderId, UploadDispatch>;
 
@@ -566,6 +592,57 @@ async function transcribeOnDevice(
 }
 
 /**
+ * Run one dictation through a route that reports the language it heard, so the
+ * result lands in `among` (ADR-0273). An empty `among` is one plain call in
+ * `spokenLanguage`; otherwise the restriction is enforced by
+ * {@link transcribeAmong} and the outcome is logged, since a re-run is
+ * otherwise invisible.
+ */
+async function transcribeRestricted<E>(
+	among: readonly SpokenLanguage[],
+	spokenLanguage: SupportedLanguage,
+	run: (language: SupportedLanguage) => Promise<Result<LanguageRun, E>>,
+	options?: { scored?: boolean },
+): Promise<Result<string, E>> {
+	if (among.length === 0) {
+		const result = await run(spokenLanguage);
+		if (result.data === null) return Err(result.error);
+		return Ok(result.data.text);
+	}
+	const result = await transcribeAmong(
+		among,
+		(language) => run(language ?? 'auto'),
+		options,
+	);
+	if (result.data === null) return Err(result.error);
+	const { text, heard, chosen, unenforced } = result.data;
+	log.info('Auto-detect restricted to a language set', {
+		allowed: among,
+		heard,
+		chosen,
+		unenforced,
+	});
+	return Ok(text);
+}
+
+/**
+ * Whether Auto restricted to a set of languages (ADR-0273) is enforced on
+ * `service` as it is configured now. The settings field offering the set reads
+ * this, so it is shown only where the set takes effect: every bespoke cloud
+ * route enforces it, a wire route only on a model that reports the language it
+ * heard, and the on-device route not at all (its host command reports no
+ * language).
+ */
+export function enforcesAutoLanguageSet(
+	app: TironianApp,
+	service: TranscriptionServiceId,
+): boolean {
+	if (isOnDeviceProviderId(service)) return false;
+	const entry = uploadDispatch(app)[service];
+	return entry.kind === 'bespoke' || reportsLanguage(entry.model());
+}
+
+/**
  * Whether a wire model answers `verbose_json` with the language it heard.
  * Whisper models do (OpenAI `whisper-1`, Groq `whisper-large-v3*`, a Speaches
  * Whisper id); the gpt-4o transcribe models refuse that format.
@@ -599,6 +676,12 @@ async function transcribeViaUpload(
 	const spokenLanguage: SupportedLanguage = isSupportedLanguage(stored)
 		? stored
 		: 'auto';
+	// Auto restricted to a set of languages (ADR-0273); empty when a language is
+	// chosen or no set is, which every route reads as "no restriction".
+	const among =
+		spokenLanguage === 'auto'
+			? restrictedLanguages(app.settings.get('transcriptionAutoLanguages'))
+			: [];
 	// The prompt is built inside each arm rather than above the switch, because one
 	// provider's budget depends on which model it is pointed at and only the wire
 	// arm resolves a model. A bespoke entry owns its model privately and none of
@@ -614,39 +697,28 @@ async function transcribeViaUpload(
 				cursorContext,
 			);
 			const transport = entry.resolve();
-			// Auto restricted to a set of languages (ADR-0273) needs to know which
-			// language was heard, which only Whisper models report.
-			const restriction =
-				spokenLanguage === 'auto' && reportsLanguage(model)
-					? restrictedLanguages(app.settings.get('transcriptionAutoLanguages'))
-					: [];
-			if (restriction.length === 0) {
+			// The restriction needs to know which language was heard, which only
+			// Whisper models report on the wire.
+			if (among.length === 0 || !reportsLanguage(model)) {
 				return await transcribe(audio, transport, {
 					model,
 					language: spokenLanguage === 'auto' ? undefined : spokenLanguage,
 					prompt: prompt || undefined,
 				});
 			}
-			const { data, error } = await transcribeAmong(restriction, (language) =>
+			return await transcribeRestricted(among, spokenLanguage, (language) =>
 				transcribeWithLanguage(audio, transport, {
 					model,
-					language,
+					language: language === 'auto' ? undefined : language,
 					prompt: prompt || undefined,
 				}),
 			);
-			if (error) return Err(error);
-			log.info('Auto-detect restricted to a language set', {
-				allowed: restriction,
-				heard: data.heard,
-				chosen: data.chosen,
-				unenforced: data.unenforced,
-			});
-			return Ok(data.text);
 		}
 		case 'bespoke':
 			return entry.transcribe(audio, {
 				prompt: recognizerPrompt(app, selectedService, null, cursorContext),
 				spokenLanguage,
+				among,
 			});
 	}
 }

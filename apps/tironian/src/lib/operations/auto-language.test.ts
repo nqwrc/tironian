@@ -169,6 +169,63 @@ describe('transcribeAmong', () => {
 		});
 		expect(calls).toEqual(['it']);
 	});
+
+	test('an ISO 639-3 report (ElevenLabs) counts as its language', async () => {
+		const { calls, run } = recognizer({
+			auto: heard('Ci vediamo.', 'ita', -0.01),
+		});
+		const { data } = await transcribeAmong(['it', 'en'], run);
+		expect(data?.chosen).toBeNull();
+		expect(calls).toEqual([undefined]);
+	});
+
+	test('unscored: forced runs go in list order and stop at the first success', async () => {
+		const { calls, run } = recognizer({
+			auto: heard('Brava.', 'is', null),
+			it: heard('Brava.', 'it', null),
+			en: heard('Brava.', 'en', null),
+		});
+		const { data } = await transcribeAmong(['it', 'en'], run, {
+			scored: false,
+		});
+		expect(data).toEqual({
+			text: 'Brava.',
+			heard: 'is',
+			chosen: 'it',
+			unenforced: null,
+		});
+		expect(calls).toEqual([undefined, 'it']);
+	});
+
+	test('unscored: a failed forced run falls through to the next language', async () => {
+		const { calls, run } = recognizer({
+			auto: heard('Brava.', 'is', null),
+			it: Err('rate limited'),
+			en: heard('Brava.', 'en', null),
+		});
+		const { data } = await transcribeAmong(['it', 'en'], run, {
+			scored: false,
+		});
+		expect(data?.chosen).toBe('en');
+		expect(calls).toEqual([undefined, 'it', 'en']);
+	});
+
+	test('unscored: every forced run failing keeps the unhinted text', async () => {
+		const { run } = recognizer({
+			auto: heard('Brava.', 'is', null),
+			it: Err('down'),
+			en: Err('down'),
+		});
+		const { data } = await transcribeAmong(['it', 'en'], run, {
+			scored: false,
+		});
+		expect(data).toEqual({
+			text: 'Brava.',
+			heard: 'is',
+			chosen: null,
+			unenforced: 'reruns-failed',
+		});
+	});
 });
 
 describe('restrictedLanguages', () => {

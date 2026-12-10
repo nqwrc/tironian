@@ -68,7 +68,18 @@ export type MistralTranscriptionError = InferErrors<
 	typeof MistralTranscriptionError
 >;
 
+/** A transcript with the language Voxtral reports. */
+export type MistralTranscript = {
+	text: string;
+	/** The reported language, verbatim; null when the API named none. */
+	language: string | null;
+};
+
 export const MistralTranscriptionServiceLive = {
+	/**
+	 * Voxtral reports the language it heard but no confidence score to compare
+	 * runs on, so none is returned.
+	 */
 	async transcribe(
 		audioBlob: Blob,
 		options: {
@@ -77,7 +88,7 @@ export const MistralTranscriptionServiceLive = {
 			apiKey: string;
 			modelName: string;
 		},
-	): Promise<Result<string, MistralTranscriptionError>> {
+	): Promise<Result<MistralTranscript, MistralTranscriptionError>> {
 		if (!options.apiKey) return MistralTranscriptionError.MissingApiKey();
 
 		const sizeMb = audioBlob.size / (1024 * 1024);
@@ -144,6 +155,9 @@ export const MistralTranscriptionServiceLive = {
 			return MistralTranscriptionError.InvalidResponse();
 		}
 
-		return Ok(transcription.text.trim());
+		return Ok({
+			text: transcription.text.trim(),
+			language: transcription.language || null,
+		});
 	},
 };

@@ -17,6 +17,7 @@
 		type SupportedLanguage,
 	} from '$lib/constants/languages';
 	import { restrictedLanguages } from '$lib/operations/auto-language';
+	import { enforcesAutoLanguageSet } from '$lib/operations/transcribe';
 	import { describeTranscriptionDestinationFromConfig } from '$lib/operations/transcription-target';
 	import {
 		ACCESS_GROUPS,
@@ -100,6 +101,13 @@
 		SUPPORTED_LANGUAGES_OPTIONS.find(
 			(i) => i.value === app.settings.get('transcriptionLanguage'),
 		)?.label,
+	);
+
+	// Offered only where the route enforces it: a set the route ignores would be
+	// a setting that silently does nothing.
+	const offersAutoLanguageSet = $derived(
+		app.settings.get('transcriptionLanguage') === 'auto' &&
+			enforcesAutoLanguageSet(app, activeService),
 	);
 
 	const autoLanguagesLabel = $derived.by(() => {
@@ -473,7 +481,7 @@
 		{/if}
 	</Field.Field>
 
-	{#if app.settings.get('transcriptionLanguage') === 'auto' && currentServiceCapabilities.supportsLanguage}
+	{#if offersAutoLanguageSet}
 		<Field.Field>
 			<Field.Label for="auto-languages">{m.transcription_runtime_config_detect_only_among()}</Field.Label>
 			<Select.Root

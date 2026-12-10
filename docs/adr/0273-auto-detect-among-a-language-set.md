@@ -1,7 +1,8 @@
 # ADR-0273: Auto-detect restricted to a set of spoken languages
 
 - Status: Accepted
-- Date: 2026-12-09, accepted 2026-12-09 on the owner's direct decision
+- Date: 2026-12-09, accepted 2026-12-09 on the owner's direct decision;
+  amended 2026-12-10 to cover Deepgram, ElevenLabs and Mistral
 - Related: ADR-0050, ADR-0056 and ADR-0060 (the one OpenAI-compatible
   transcription wire), ADR-0245 (a transcription request never names a model).
 
@@ -13,7 +14,8 @@ the two languages actually spoken: a short Italian "Brava." came back as
 Icelandic (Groq `whisper-large-v3-turbo`, 1 of 27 recent clips, 2026-12-09).
 The owner asked for Auto to choose only between Italian and English.
 
-No transcription API takes a list of allowed languages. A single forced
+Of the routes Tironian offers, only Deepgram takes a list of allowed
+languages; the Whisper wire, ElevenLabs and Mistral do not. A single forced
 language is not the answer either: it turns every English dictation into an
 Italian translation, or the reverse.
 
@@ -41,15 +43,45 @@ Italian translation, or the reverse.
    the log says the restriction was not enforced. When every forced run fails
    (a 429, say), the unhinted transcript is kept rather than failing the
    dictation, and the log says so.
+6. A language report is matched in any spelling a route uses: an English name
+   (Whisper), an ISO 639-1 code, an ISO 639-3 code (ElevenLabs `ita`), or a
+   BCP-47 tag (Deepgram `en-US`), canonicalized with `Intl.getCanonicalLocales`
+   before its language subtag is compared.
+7. Per route:
+   - Deepgram takes the set natively: `detect_language=it&detect_language=en`,
+     one request, no re-runs. Its `language` defaults to English, so Auto with
+     no set now sends `detect_language=true`; before, Auto on Deepgram meant
+     English.
+   - ElevenLabs Scribe reports the language and a logprob per word; the score
+     is the mean logprob over recognized words.
+   - Mistral Voxtral reports the language but no score, so the tie-break would
+     always keep the first language listed. Its forced runs therefore go one at
+     a time in list order and stop at the first success, instead of paying for
+     parallel runs whose answer is already decided.
+8. The settings field is shown only where the set takes effect
+   (`enforcesAutoLanguageSet` in `operations/transcribe.ts`), so a route that
+   would ignore it does not offer it.
 
 ## Scope
 
-Enforced on the OpenAI-compatible wire for Whisper models only: OpenAI
-`whisper-1`, Groq `whisper-large-v3` and `whisper-large-v3-turbo`, and a
-Speaches Whisper. The gpt-4o transcribe models refuse `verbose_json`, so they
-keep plain Auto. Not enforced yet on the on-device route (transcribe.cpp
-reports a detected language and per-token probabilities, so the same policy
-applies once the host returns them), Deepgram, ElevenLabs or Mistral.
+Enforced on Deepgram, ElevenLabs and Mistral, and on the OpenAI-compatible
+wire for Whisper models: OpenAI `whisper-1`, Groq `whisper-large-v3` and
+`whisper-large-v3-turbo`, and a Speaches Whisper. The gpt-4o transcribe models
+refuse `verbose_json`, so they keep plain Auto and the field is not offered.
+Not enforced on the on-device route: its host command reports no language.
+transcribe.cpp detects one and exposes per-token probabilities, so the same
+policy applies once the Tauri command returns them; that is a change to the
+command, its bindings and the host.
+
+Verified live: Groq Whisper (2026-12-09) and ElevenLabs `scribe_v2`
+(2026-12-10): a short Italian clip Scribe heard as Polish drew one unhinted and
+two forced runs and the Italian transcript was kept, while an Italian clip
+reported as `ita` stood after one call. On ElevenLabs forcing English mostly
+leaves Italian text in place, so the runs differ little; the mean word logprob
+favoured Italian on the misheard clip. Deepgram and Mistral are checked only by
+unit tests of the request and the response mapping: no key for either was
+available. Whether Voxtral fills `language` on an unhinted call is unverified;
+if it does not, the transcript passes through as `unreported`.
 
 ## Consequences
 
@@ -59,4 +91,5 @@ applies once the host returns them), Deepgram, ElevenLabs or Mistral.
   a minute for `whisper-large-v3-turbo`, which ordinary dictation does not
   approach; a re-run that hits the limit falls back to the unhinted text.
 - Dictation latency on such a clip is one more round trip; the forced passes
-  run in parallel.
+  run in parallel (in sequence on Mistral, usually one).
+- Deepgram users on Auto with no set now get detection instead of English.

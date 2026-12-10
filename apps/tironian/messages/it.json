@@ -38,5 +38,5 @@
 	"onboarding_finish": "Fine, apri {productName}",
 	"transcription_runtime_config_detect_only_among": "Rileva solo tra",
 	"transcription_runtime_config_any_language": "Qualsiasi lingua",
-	"transcription_runtime_config_detect_only_among_description": "Auto sceglie solo tra queste lingue. Se una registrazione viene riconosciuta in un'altra lingua, la trascrive di nuovo in ciascuna di queste e tiene il risultato più sicuro. Funziona con i modelli Whisper su OpenAI, Groq e Speaches."
+	"transcription_runtime_config_detect_only_among_description": "Auto sceglie solo tra queste lingue. Se non ne scegli nessuna, sceglie tra tutte."
 }

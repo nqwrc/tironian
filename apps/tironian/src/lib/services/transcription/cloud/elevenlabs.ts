@@ -25,6 +25,28 @@ export const ElevenLabsError = defineErrors({
 });
 export type ElevenLabsError = InferErrors<typeof ElevenLabsError>;
 
+/** A transcript with the language Scribe reports and a confidence score. */
+export type ElevenLabsTranscript = {
+	text: string;
+	/** ISO 639-3 as Scribe sends it (`ita`, `eng`); null when absent. */
+	language: string | null;
+	/** Mean logprob of the recognized words; null when no word was recognized. */
+	score: number | null;
+};
+
+/**
+ * The mean logprob over recognized words, skipping the spacing and audio-event
+ * entries Scribe interleaves with them. Higher is more confident, so two runs
+ * of one clip forced to different languages can be compared on it.
+ */
+export function meanWordLogprob(
+	words: readonly { type: string; logprob: number }[],
+): number | null {
+	const spoken = words.filter((word) => word.type === 'word');
+	if (spoken.length === 0) return null;
+	return spoken.reduce((sum, word) => sum + word.logprob, 0) / spoken.length;
+}
+
 export const ElevenLabsTranscriptionServiceLive = {
 	transcribe: async (
 		audioBlob: Blob,
@@ -34,7 +56,7 @@ export const ElevenLabsTranscriptionServiceLive = {
 			apiKey: string;
 			modelName: string;
 		},
-	): Promise<Result<string, ElevenLabsError>> => {
+	): Promise<Result<ElevenLabsTranscript, ElevenLabsError>> => {
 		if (!options.apiKey) return ElevenLabsError.MissingApiKey();
 
 		const sizeMb = audioBlob.size / (1024 * 1024);
@@ -59,7 +81,11 @@ export const ElevenLabsTranscriptionServiceLive = {
 					tag_audio_events: false,
 					diarize: true,
 				});
-				return transcription.text.trim();
+				return {
+					text: transcription.text.trim(),
+					language: transcription.language_code || null,
+					score: meanWordLogprob(transcription.words ?? []),
+				};
 			},
 			catch: (error) => ElevenLabsError.Unexpected({ cause: error }),
 		});
