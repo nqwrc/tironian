@@ -38,8 +38,13 @@ const SPECIAL_TOKEN = /<\|[^\s|<>]{1,40}\|>/g;
 /** Spaces and tabs around a removed token, so `a <|it|> b` becomes `a b`. */
 const SPECIAL_TOKEN_WITH_PADDING = /[ \t]*<\|[^\s|<>]{1,40}\|>[ \t]*/g;
 
-/** Below this many tokens, leaked tokens are stripped and never refused. */
-const MIN_TOKENS_FOR_FLOOD = 3;
+/**
+ * Below this many tokens, leaked tokens are stripped and never refused. Well
+ * above a decoder's own wrapper (`<|startoftranscript|><|it|><|transcribe|>
+ * <|notimestamps|>` ... `<|endoftext|>`, or a pair of timestamps), so a short
+ * utterance that leaks the wrapper is still delivered.
+ */
+const MIN_TOKENS_FOR_FLOOD = 10;
 
 /** The longest phrase, in words, a loop is looked for in. */
 const MAX_LOOP_PHRASE_WORDS = 8;
@@ -137,6 +142,12 @@ function longestLoopShare(words: readonly string[]): number {
 			size === 1 ? MIN_LOOP_REPEATS_ONE_WORD : MIN_LOOP_REPEATS_PHRASE;
 		let start = 0;
 		while (start + size * minRepeats <= words.length) {
+			// A multi-word "phrase" of one word repeated is a one-word run,
+			// judged at size 1 against its own, higher bar.
+			if (size > 1 && isOneWordRepeated(words, start, size)) {
+				start += 1;
+				continue;
+			}
 			const repeats = repeatsAt(words, start, size);
 			if (repeats >= minRepeats) {
 				longest = Math.max(longest, repeats * size);
@@ -147,6 +158,18 @@ function longestLoopShare(words: readonly string[]): number {
 		}
 	}
 	return longest / words.length;
+}
+
+/** Whether the `size`-word phrase at `start` is one word repeated. */
+function isOneWordRepeated(
+	words: readonly string[],
+	start: number,
+	size: number,
+): boolean {
+	for (let offset = 1; offset < size; offset++) {
+		if (words[start + offset] !== words[start]) return false;
+	}
+	return true;
 }
 
 /** How many back-to-back copies of the `size`-word phrase at `start` there are. */

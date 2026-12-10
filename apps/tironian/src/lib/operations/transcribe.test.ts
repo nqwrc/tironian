@@ -99,7 +99,7 @@ const app = {
 	settings: { get: (key: string) => settings[key] },
 } as unknown as Parameters<typeof transcribeAudio>[0];
 
-const FLOOD = `${'<|it|>'.repeat(60)} e per <|zh|> all <|ja|> va <|en|>`;
+const FLOOD = `${'<|it|>'.repeat(60)} la di <|zh|> mi <|ja|> to <|en|>`;
 
 beforeEach(() => {
 	Object.assign(settings, {
@@ -136,11 +136,11 @@ test('the upload route refuses a token flood as a failed transcription', async (
 	});
 	// Fixed copy: none of the recognized text reaches the message.
 	expect(error?.message).not.toContain('<|');
-	expect(error?.message).not.toContain(' va ');
+	expect(error?.message).not.toContain(' mi ');
 });
 
 test('the upload route refuses a phrase loop', async () => {
-	recognized = Array(8).fill('Riordina consegna di rispondere.').join(' ');
+	recognized = Array(8).fill('Sposta la riunione a domani.').join(' ');
 	const { error } = await run();
 	expect(error).toMatchObject({
 		name: 'RecognizerOutputWasNoise',

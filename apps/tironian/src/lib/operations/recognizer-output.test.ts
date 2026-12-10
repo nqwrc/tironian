@@ -45,6 +45,17 @@ describe('readRecognizerOutput', () => {
 		);
 	});
 
+	test("a short utterance that leaks the decoder's wrapper or timestamps is delivered", () => {
+		expect(
+			readRecognizerOutput(
+				'<|startoftranscript|><|it|><|transcribe|><|notimestamps|> Sì, va bene.<|endoftext|>',
+			),
+		).toEqual({ kind: 'text', text: 'Sì, va bene.' });
+		expect(
+			readRecognizerOutput('<|0.00|> Va bene.<|1.20|><|endoftext|>'),
+		).toEqual({ kind: 'text', text: 'Va bene.' });
+	});
+
 	test('tokens between segments of real speech are stripped, not refused', () => {
 		expect(
 			readRecognizerOutput(
@@ -71,18 +82,18 @@ describe('readRecognizerOutput', () => {
 		// Shape of the stored failure: many language tokens, mixed languages,
 		// and a dozen fragments between them.
 		const fragments = [
-			'e',
-			'per',
-			'a',
-			'be',
-			'all',
-			'in',
-			'va',
-			'www',
-			'all',
-			'per',
-			'we',
-			'o',
+			'la',
+			'di',
+			'mi',
+			'to',
+			'so',
+			'il',
+			'no',
+			'un',
+			'do',
+			'and',
+			'ma',
+			'ok',
 		];
 		const raw =
 			'<|it|>'.repeat(140) +
@@ -98,11 +109,11 @@ describe('readRecognizerOutput', () => {
 	});
 
 	test('a phrase loop is refused', () => {
-		const raw = Array(8).fill('Riordina consegna di rispondere.').join(' ');
+		const raw = Array(8).fill('Sposta la riunione a domani.').join(' ');
 		expect(readRecognizerOutput(raw)).toMatchObject({
 			kind: 'degenerate',
 			reason: 'repetition',
-			words: 32,
+			words: 40,
 		});
 	});
 
@@ -141,6 +152,11 @@ describe('readRecognizerOutput', () => {
 			kind: 'text',
 			text: '我们明天早上九点在公司门口见面 然后一起去开会',
 		});
+	});
+
+	test('one word repeated nine times passes; its bar is ten', () => {
+		const raw = Array(9).fill('okay').join(' ');
+		expect(readRecognizerOutput(raw)).toEqual({ kind: 'text', text: raw });
 	});
 
 	test('a single word repeated many times is refused', () => {
