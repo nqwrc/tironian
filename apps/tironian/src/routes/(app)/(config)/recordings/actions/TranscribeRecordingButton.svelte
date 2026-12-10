@@ -63,8 +63,14 @@
 				return 'Currently transcribing...';
 			case 'completed':
 				return 'Retry transcription';
-			case 'failed':
-				return `Transcription failed: ${recording.transcriptionError}. Click to retry`;
+			case 'failed': {
+				// Error messages are sentences and usually end in a full stop, so
+				// drop it before adding ours ("service.. Click to retry").
+				const reason = recording.transcriptionError?.trim().replace(/[.!?]+$/, '');
+				return reason
+					? `Transcription failed: ${reason}. Click to retry`
+					: 'Transcription failed. Click to retry';
+			}
 		}
 	});
 
