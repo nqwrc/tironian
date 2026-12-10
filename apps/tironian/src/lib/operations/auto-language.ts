@@ -4,8 +4,8 @@
  * Whisper's own detection chooses among every language it knows, so a short
  * Italian "Brava." can come back as Icelandic. Deepgram takes the allowed list
  * itself (`detect_language` repeated, see `services/transcription/cloud/
- * deepgram.ts`); the Whisper wire, ElevenLabs and Mistral take no such list, so
- * for them the restriction is enforced around the call:
+ * deepgram.ts`); the Whisper wire and ElevenLabs take no such list, so for them
+ * the restriction is enforced around the call:
  *
  * 1. Transcribe with no language hint and read which language was heard.
  * 2. Heard a language in the set: that transcript stands. One call.
@@ -15,10 +15,10 @@
  * Forcing the wrong language makes Whisper translate rather than fail, so the
  * text alone cannot tell the runs apart; their scores can. On 9 real clips of
  * known language, forced Italian and forced English, the higher score picked
- * the spoken one every time (2026-12-09, Groq Whisper). ElevenLabs Scribe keeps
- * Italian text even when English is forced, so its runs differ little; its
- * mean word logprob still favoured Italian on the one clip it misheard as
- * Serbo-Croatian (2026-12-10).
+ * the spoken one every time (2026-12-09, Groq Whisper). ElevenLabs Scribe
+ * mostly keeps the spoken words whatever is forced; on the two clips where the
+ * choice mattered (Italian heard as Polish, English "Okay" heard as Japanese)
+ * its mean word logprob kept the right language, on small margins (2026-12-10).
  *
  * The module is pure: the caller supplies one `run` per provider route.
  */
@@ -75,18 +75,12 @@ export function restrictedLanguages(
  * Tie-break: when no forced run has a finite score, or scores tie, the
  * language listed first wins. A single allowed language is simply forced; an
  * empty list is no restriction, one unhinted call.
- *
- * `scored: false` names a route whose runs never carry a score (Mistral). The
- * tie-break would then always keep the first language listed, so the forced
- * runs go one at a time in list order and stop at the first that succeeds,
- * rather than paying for parallel runs whose answer is already decided.
  */
 export async function transcribeAmong<E>(
 	allowed: readonly SpokenLanguage[],
 	run: (
 		language: SpokenLanguage | undefined,
 	) => Promise<Result<LanguageRun, E>>,
-	{ scored = true }: { scored?: boolean } = {},
 ): Promise<Result<RestrictedTranscript, E>> {
 	const [only] = allowed;
 	if (only === undefined) {
@@ -123,9 +117,7 @@ export async function transcribeAmong<E>(
 		});
 	}
 
-	const best = scored
-		? await bestScored(allowed, run)
-		: await firstSucceeding(allowed, run);
+	const best = await bestScored(allowed, run);
 	if (best === null) {
 		return Ok({
 			text: first.text,
@@ -163,18 +155,6 @@ async function bestScored<E>(
 		}
 	}
 	return best;
-}
-
-/** Force the allowed languages in list order and keep the first that succeeds. */
-async function firstSucceeding<E>(
-	allowed: readonly SpokenLanguage[],
-	run: (language: SpokenLanguage) => Promise<Result<LanguageRun, E>>,
-): Promise<Kept | null> {
-	for (const language of allowed) {
-		const result = await run(language);
-		if (result.data !== null) return { language, run: result.data };
-	}
-	return null;
 }
 
 /** Strictly better: a finite score beats a missing one, ties keep the earlier. */

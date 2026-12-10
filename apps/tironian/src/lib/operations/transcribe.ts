@@ -120,9 +120,11 @@ type UploadDispatch =
 	| {
 			kind: 'bespoke';
 			/**
-			 * `among` is Auto restricted to a set of languages (ADR-0273), already
-			 * empty unless `spokenLanguage` is `auto`. Every bespoke route enforces it.
+			 * Whether `transcribe` honours `among`, Auto restricted to a set of
+			 * languages (ADR-0273), which arrives empty unless `spokenLanguage` is
+			 * `auto`. A route that cannot learn which language it heard ignores it.
 			 */
+			enforcesLanguageSet: boolean;
 			transcribe: (
 				audio: Blob,
 				options: {
@@ -198,10 +200,12 @@ const uploadDispatch = (app: TironianApp) =>
 			model: () => deviceConfig.get(PROVIDERS.speaches.modelIdConfigKey),
 		},
 		// ElevenLabs reports the language it heard and a word logprob to compare
-		// forced runs on; Mistral reports the language but no score, so its forced
-		// runs stop at the first success. Deepgram takes the set itself.
+		// forced runs on. Deepgram takes the set itself. Mistral names the language
+		// only when asked with `return_language`, which the pinned SDK cannot send,
+		// so it cannot enforce the set.
 		ElevenLabs: {
 			kind: 'bespoke',
+			enforcesLanguageSet: true,
 			transcribe: (audio, { prompt, spokenLanguage, among }) => {
 				const run = (language: SupportedLanguage) =>
 					ElevenLabsTranscriptionServiceLive.transcribe(audio, {
@@ -215,6 +219,7 @@ const uploadDispatch = (app: TironianApp) =>
 		},
 		Deepgram: {
 			kind: 'bespoke',
+			enforcesLanguageSet: true,
 			transcribe: (audio, { prompt, spokenLanguage, among }) =>
 				DeepgramTranscriptionServiceLive.transcribe(audio, {
 					prompt,
@@ -226,22 +231,14 @@ const uploadDispatch = (app: TironianApp) =>
 		},
 		Mistral: {
 			kind: 'bespoke',
-			transcribe: (audio, { prompt, spokenLanguage, among }) => {
-				const run = async (language: SupportedLanguage) => {
-					const { data, error } =
-						await MistralTranscriptionServiceLive.transcribe(audio, {
-							prompt,
-							spokenLanguage: language,
-							apiKey: secretApiKey(PROVIDERS.Mistral.apiKeyConfigKey) ?? '',
-							modelName: app.settings.get(PROVIDERS.Mistral.modelSettingKey),
-						});
-					if (error) return Err(error);
-					return Ok({ ...data, score: null });
-				};
-				return transcribeRestricted(among, spokenLanguage, run, {
-					scored: false,
-				});
-			},
+			enforcesLanguageSet: false,
+			transcribe: (audio, { prompt, spokenLanguage }) =>
+				MistralTranscriptionServiceLive.transcribe(audio, {
+					prompt,
+					spokenLanguage,
+					apiKey: secretApiKey(PROVIDERS.Mistral.apiKeyConfigKey) ?? '',
+					modelName: app.settings.get(PROVIDERS.Mistral.modelSettingKey),
+				}),
 		},
 	}) satisfies Record<UploadProviderId, UploadDispatch>;
 
@@ -602,17 +599,14 @@ async function transcribeRestricted<E>(
 	among: readonly SpokenLanguage[],
 	spokenLanguage: SupportedLanguage,
 	run: (language: SupportedLanguage) => Promise<Result<LanguageRun, E>>,
-	options?: { scored?: boolean },
 ): Promise<Result<string, E>> {
 	if (among.length === 0) {
 		const result = await run(spokenLanguage);
 		if (result.data === null) return Err(result.error);
 		return Ok(result.data.text);
 	}
-	const result = await transcribeAmong(
-		among,
-		(language) => run(language ?? 'auto'),
-		options,
+	const result = await transcribeAmong(among, (language) =>
+		run(language ?? 'auto'),
 	);
 	if (result.data === null) return Err(result.error);
 	const { text, heard, chosen, unenforced } = result.data;
@@ -628,10 +622,10 @@ async function transcribeRestricted<E>(
 /**
  * Whether Auto restricted to a set of languages (ADR-0273) is enforced on
  * `service` as it is configured now. The settings field offering the set reads
- * this, so it is shown only where the set takes effect: every bespoke cloud
- * route enforces it, a wire route only on a model that reports the language it
- * heard, and the on-device route not at all (its host command reports no
- * language).
+ * this, so it is shown only where the set takes effect: a bespoke cloud route
+ * as its entry declares (Deepgram and ElevenLabs, not Mistral), a wire route
+ * only on a model that reports the language it heard, and the on-device route
+ * not at all (its host command reports no language).
  */
 export function enforcesAutoLanguageSet(
 	app: TironianApp,
@@ -639,7 +633,9 @@ export function enforcesAutoLanguageSet(
 ): boolean {
 	if (isOnDeviceProviderId(service)) return false;
 	const entry = uploadDispatch(app)[service];
-	return entry.kind === 'bespoke' || reportsLanguage(entry.model());
+	return entry.kind === 'bespoke'
+		? entry.enforcesLanguageSet
+		: reportsLanguage(entry.model());
 }
 
 /**

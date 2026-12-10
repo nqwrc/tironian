@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-09, accepted 2026-12-09 on the owner's direct decision;
-  amended 2026-12-10 to cover Deepgram, ElevenLabs and Mistral
+  amended 2026-12-10 to cover Deepgram and ElevenLabs
 - Related: ADR-0050, ADR-0056 and ADR-0060 (the one OpenAI-compatible
   transcription wire), ADR-0245 (a transcription request never names a model).
 
@@ -54,21 +54,24 @@ Italian translation, or the reverse.
      English.
    - ElevenLabs Scribe reports the language and a logprob per word; the score
      is the mean logprob over recognized words.
-   - Mistral Voxtral reports the language but no score, so the tie-break would
-     always keep the first language listed. Its forced runs therefore go one at
-     a time in list order and stop at the first success, instead of paying for
-     parallel runs whose answer is already decided.
+   - Mistral is not covered. Voxtral's `language` is always null unless the
+     request sets `return_language=true`, and `@mistralai/mistralai` 1.15.1
+     has no such field and strips unknown ones, so Tironian cannot learn which
+     language was heard. Covering it needs that flag sent (a newer SDK or a
+     plain request), and Voxtral reports no score, so its forced runs would go
+     in list order and stop at the first success.
 8. The settings field is shown only where the set takes effect
    (`enforcesAutoLanguageSet` in `operations/transcribe.ts`), so a route that
    would ignore it does not offer it.
 
 ## Scope
 
-Enforced on Deepgram, ElevenLabs and Mistral, and on the OpenAI-compatible
+Enforced on Deepgram and ElevenLabs, and on the OpenAI-compatible
 wire for Whisper models: OpenAI `whisper-1`, Groq `whisper-large-v3` and
 `whisper-large-v3-turbo`, and a Speaches Whisper. The gpt-4o transcribe models
 refuse `verbose_json`, so they keep plain Auto and the field is not offered.
-Not enforced on the on-device route: its host command reports no language.
+Not enforced on Mistral (above) or on the on-device route, whose host
+command reports no language; the field is not offered on either.
 transcribe.cpp detects one and exposes per-token probabilities, so the same
 policy applies once the Tauri command returns them; that is a change to the
 command, its bindings and the host.
@@ -76,12 +79,13 @@ command, its bindings and the host.
 Verified live: Groq Whisper (2026-12-09) and ElevenLabs `scribe_v2`
 (2026-12-10): a short Italian clip Scribe heard as Polish drew one unhinted and
 two forced runs and the Italian transcript was kept, while an Italian clip
-reported as `ita` stood after one call. On ElevenLabs forcing English mostly
-leaves Italian text in place, so the runs differ little; the mean word logprob
-favoured Italian on the misheard clip. Deepgram and Mistral are checked only by
-unit tests of the request and the response mapping: no key for either was
-available. Whether Voxtral fills `language` on an unhinted call is unverified;
-if it does not, the transcript passes through as `unreported`.
+reported as `ita` stood after one call. Scribe mostly keeps the spoken words
+whatever language is forced, so the choice rarely changes the text. Where it
+did matter the score chose right, on small margins: the Italian clip heard as
+Polish (Italian -1.647 against English -1.653) and a synthesized English
+"Okay" heard as Japanese ("OK。"), where forced English scored -0.01 against
+-0.07. Deepgram is checked only by unit tests of the request: no key was
+available.
 
 ## Consequences
 
@@ -91,5 +95,5 @@ if it does not, the transcript passes through as `unreported`.
   a minute for `whisper-large-v3-turbo`, which ordinary dictation does not
   approach; a re-run that hits the limit falls back to the unhinted text.
 - Dictation latency on such a clip is one more round trip; the forced passes
-  run in parallel (in sequence on Mistral, usually one).
+  run in parallel.
 - Deepgram users on Auto with no set now get detection instead of English.
