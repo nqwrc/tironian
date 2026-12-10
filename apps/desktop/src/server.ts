@@ -314,7 +314,11 @@ function contentSecurityPolicy(page: string): string {
 	const scriptHashes = [
 		...page.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi),
 	]
-		.map((match) => match[1] ?? '')
+		// The browser hashes an inline script after HTML parsing has turned CR
+		// and CRLF into LF, so the pin must hash the same text. A Windows
+		// checkout gives the built page CRLF line endings; hashing the raw bytes
+		// there pins a script the browser then refuses to run.
+		.map((match) => (match[1] ?? '').replace(/\r\n?/g, '\n'))
 		.map(
 			(script) =>
 				`'sha256-${createHash('sha256').update(script).digest('base64')}'`,

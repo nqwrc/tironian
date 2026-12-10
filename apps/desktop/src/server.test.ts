@@ -17,6 +17,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -484,6 +485,39 @@ describe('createHostServer', () => {
 		} finally {
 			await server.stop(true);
 		}
+	});
+
+	test('pins an inline script by the hash the browser computes, whatever its line endings', async () => {
+		// A Windows checkout can give the built page CRLF line endings. The
+		// browser normalizes CR and CRLF to LF before hashing an inline script,
+		// so a pin over the raw bytes never matches and the script is blocked.
+		const script = '\r\n\tdocument.documentElement.dataset.theme = "light";\r\n';
+		const assets = await createAppsDistFixture();
+		const app = createHostServer({
+			origin: 'http://127.0.0.1:41799',
+			launchToken: TOKEN,
+			staticAssets: {
+				...assets,
+				applications: assets.applications.map((application) => ({
+					...application,
+					page: `<script>${script}</script>${application.page}`,
+				})),
+			},
+			blobs: createTestBlobs(),
+		});
+		const response = await app.fetch(
+			new Request('http://127.0.0.1:41799/', {
+				headers: { host: '127.0.0.1:41799' },
+			}),
+		);
+		const scriptSrc =
+			cspDirectives(response.headers.get('content-security-policy')).get(
+				'script-src',
+			) ?? [];
+		const browserHash = createHash('sha256')
+			.update(script.replace(/\r\n?/g, '\n'))
+			.digest('base64');
+		expect(scriptSrc).toContain(`'sha256-${browserHash}'`);
 	});
 
 	test('the account broker is gone, not just gated', async () => {
