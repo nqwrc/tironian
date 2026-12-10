@@ -21,7 +21,7 @@ tauri-build = { version = "2.6", features = [] }
 # `PathResolver::app_data_dir` and compare it to the TypeScript resolver that
 # owns the same path (ADR-0201). Test builds only: dev-dependency features are
 # not unified into the shipped binary.
-tauri = { version = "2.11", features = ["test"] }
+tauri = { version = "2.13", features = ["test"] }
 
 [dependencies]
 anyhow = "1"
@@ -41,7 +41,7 @@ serde_json = "1"
 specta = "=2.0.0-rc.25"
 specta-typescript = "=0.0.12"
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4"] }
-tauri = { version = "2.11", features = ["macos-private-api", "image-png", "tray-icon"] }
+tauri = { version = "2.13", features = ["macos-private-api", "image-png", "tray-icon"] }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-clipboard-manager = "2"
