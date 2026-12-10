@@ -20,4 +20,9 @@ export {
 	type ResolvedConnection,
 	resolveConnection,
 } from './connection.js';
-export { TranscribeError, transcribe } from './transcribe.js';
+export {
+	type DetailedTranscript,
+	TranscribeError,
+	transcribe,
+	transcribeWithLanguage,
+} from './transcribe.js';

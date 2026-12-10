@@ -83,6 +83,7 @@ export const PREFERENCE_CATEGORY_KEYS: Record<
 		'transcriptionDeepgramModel',
 		'transcriptionMistralModel',
 		'transcriptionLanguage',
+		'transcriptionAutoLanguages',
 		'transcriptionPrompt',
 	],
 	/**

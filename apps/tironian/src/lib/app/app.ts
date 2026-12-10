@@ -86,6 +86,7 @@ const APPLICATION_DEFAULTS: Partial<TironianSettingValues> = {
 	// preferred language.
 	interfaceLocale: 'en',
 	transcriptionLanguage: 'auto',
+	transcriptionAutoLanguages: null,
 	transcriptionPrompt: '',
 	completionProvider: 'Google',
 	completionModel: 'gemini-2.5-flash',

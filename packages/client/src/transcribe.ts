@@ -85,9 +85,76 @@ export type TranscribeError = InferErrors<typeof TranscribeError>;
  */
 export async function transcribe(
 	audio: Blob,
+	transport: ResolvedConnection,
+	options: TranscribeOptions,
+): Promise<Result<string, TranscribeError>> {
+	const { data: body, error } = await postTranscription(
+		audio,
+		transport,
+		options,
+		null,
+	);
+	if (error) return Err(error);
+	const text = extractText(body);
+	if (text === null) return TranscribeError.Malformed();
+	return Ok(text.trim());
+}
+
+/**
+ * A transcript with what the recognizer says about it, from the Whisper
+ * `verbose_json` response.
+ *
+ * - `language` is what the server reports, verbatim: Whisper servers spell it
+ *   as a lowercase or capitalized English name (`italian`, `Italian`), some as
+ *   an ISO-639-1 code. Null when the body carries none.
+ * - `score` is the mean of the segments' `avg_logprob`, weighted by segment
+ *   duration: a log probability, so closer to 0 is more confident. Null when
+ *   the body has no usable segments.
+ */
+export type DetailedTranscript = {
+	text: string;
+	language: string | null;
+	score: number | null;
+};
+
+/**
+ * Transcribe like {@link transcribe}, asking for `response_format=verbose_json`
+ * so the result also says which language the recognizer heard and how sure it
+ * was. Only Whisper-family models answer that format (OpenAI `whisper-1`,
+ * Groq's `whisper-large-v3*`, a Speaches Whisper); the gpt-4o transcribe
+ * models refuse it, so the caller decides per model whether to use this.
+ */
+export async function transcribeWithLanguage(
+	audio: Blob,
+	transport: ResolvedConnection,
+	options: TranscribeOptions,
+): Promise<Result<DetailedTranscript, TranscribeError>> {
+	const { data: body, error } = await postTranscription(
+		audio,
+		transport,
+		options,
+		'verbose_json',
+	);
+	if (error) return Err(error);
+	const text = extractText(body);
+	if (text === null) return TranscribeError.Malformed();
+	const detail = body as { language?: unknown; segments?: unknown };
+	return Ok({
+		text: text.trim(),
+		language:
+			typeof detail.language === 'string' && detail.language.trim()
+				? detail.language.trim()
+				: null,
+		score: meanSegmentLogprob(detail.segments),
+	});
+}
+
+async function postTranscription(
+	audio: Blob,
 	{ fetch, baseURL }: ResolvedConnection,
 	{ model, language, prompt }: TranscribeOptions,
-): Promise<Result<string, TranscribeError>> {
+	responseFormat: 'verbose_json' | null,
+): Promise<Result<unknown, TranscribeError>> {
 	const form = new FormData();
 	form.append(
 		'file',
@@ -98,6 +165,7 @@ export async function transcribe(
 	form.append('model', model);
 	if (language) form.append('language', language);
 	if (prompt) form.append('prompt', prompt);
+	if (responseFormat) form.append('response_format', responseFormat);
 
 	const { data: response, error: transportError } = await tryAsync({
 		try: () =>
@@ -114,15 +182,31 @@ export async function transcribe(
 		return TranscribeError.RequestFailed({ status: response.status, detail });
 	}
 
-	const { data: body, error: parseError } = await tryAsync({
+	return await tryAsync({
 		try: () => response.json() as Promise<unknown>,
 		catch: () => TranscribeError.Malformed(),
 	});
-	if (parseError) return Err(parseError);
+}
 
-	const text = extractText(body);
-	if (text === null) return TranscribeError.Malformed();
-	return Ok(text.trim());
+/** Duration-weighted mean of `avg_logprob` over Whisper segments, or null. */
+function meanSegmentLogprob(segments: unknown): number | null {
+	if (!Array.isArray(segments)) return null;
+	let weight = 0;
+	let total = 0;
+	for (const segment of segments) {
+		if (typeof segment !== 'object' || segment === null) continue;
+		const { avg_logprob, start, end } = segment as Record<string, unknown>;
+		if (typeof avg_logprob !== 'number' || !Number.isFinite(avg_logprob))
+			continue;
+		const span =
+			typeof start === 'number' && typeof end === 'number' ? end - start : 0;
+		// A zero-length or unknown span still counts, a little, so one short
+		// segment cannot be dropped entirely.
+		const w = Math.max(span, 0.01);
+		weight += w;
+		total += avg_logprob * w;
+	}
+	return weight > 0 ? total / weight : null;
 }
 
 /**
